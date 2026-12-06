@@ -46,6 +46,10 @@ header{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px s
 .chips::-webkit-scrollbar{display:none}
 .chips button{flex:none;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:16px;padding:6px 12px;font-size:14px}
 .chips button[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
+.tagwahl{margin-bottom:12px}
+.chipdate{position:relative;flex:none;border:1px solid var(--line);border-radius:16px;padding:6px 12px;font-size:14px;color:var(--fg);overflow:hidden}
+.chipdate.an{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
+.chipdate input{position:absolute;inset:0;opacity:0;width:100%;height:100%;border:0;padding:0;cursor:pointer}
 .kat-da{opacity:.45}
 button.itemb .chev{font-size:17px}
 
@@ -756,7 +760,7 @@ const KEY        = 'ff_v2';
 const KEY_WO     = 'ff_wo';       // laufendes, noch nicht gespeichertes Training
 const KEY_BAK    = 'ff_bak';      // automatische Tagessicherungen
 const KEY_RESCUE = 'ff_rescue';   // unlesbarer Stand, zur Rettung aufgehoben
-const VERSION = '2026-11-21 · 20';   // wird bei jeder Änderung hochgezählt
+const VERSION = '2026-12-06 · 21';   // wird bei jeder Änderung hochgezählt
 
 function defaults(){
   return {
@@ -1529,7 +1533,7 @@ function renderHeute(){
   });
 
   h += hiitKarte();
-  h += '<button class="btn btn-block" data-act="new" style="margin-top:16px">Anderes Training eintragen</button>';
+  h += '<button class="btn btn-block" data-act="new" style="margin-top:16px">Training eintragen oder nachtragen</button>';
 
   const letzte = myEntries().slice().sort((a,b) => a.date < b.date ? 1 : -1).slice(0, 3);
   if(letzte.length) h += '<h2>Zuletzt</h2>' + letzte.map(eintragZeile).join('');
@@ -2049,13 +2053,21 @@ function openPicker(){
   const cats = allCats();
   const pick = c => '<button class="pick" data-cat="'+esc(c.id)+'"><div>'+esc(c.name)+'</div>'+
       (c.sub ? '<div class="p2">'+esc(c.sub)+'</div>' : '')+'</button>';
-  let html = sheetHead('Training eintragen', 'Das Datum lässt sich im nächsten Schritt ändern');
+  const heute = dkey(new Date());
+  const tage = [[heute,'Heute'],[addDays(heute,-1),'Gestern'],[addDays(heute,-2),'Vorgestern']];
+  const anders = !tage.some(t => t[0] === selDate);
+  let html = sheetHead('Training eintragen', selDate === heute ? 'Für heute' : 'Nachtrag für '+dLabel(selDate));
+  html += '<div class="chips tagwahl">'+tage.map(t =>
+      '<button data-act="picktag" data-d="'+t[0]+'" aria-pressed="'+(selDate === t[0])+'">'+t[1]+'</button>').join('')+
+    '<label class="chipdate'+(anders?' an':'')+'"><span>'+(anders ? esc(fromKey(selDate).toLocaleDateString('de-DE',{ weekday:'short', day:'numeric', month:'numeric' })) : 'Datum …')+'</span>'+
+      '<input type="date" data-chg="picktag" value="'+esc(selDate)+'" max="'+heute+'" aria-label="Anderer Tag"></label></div>';
   const wIds = meineWoche().map(w => 'plan:'+w.id);
   const woche = wIds.map(id => cats.find(c => c.id === id)).filter(Boolean);
   const rest = cats.filter(c => wIds.indexOf(c.id) < 0);
   if(woche.length) html += '<div class="sec-title">Meine Woche</div>'+woche.map(pick).join('');
   const eigen = rest.filter(c => c.group === 'Importiert');
   if(eigen.length) html += '<div class="sec-title">Eigene Trainings</div>'+eigen.map(pick).join('');
+  html += '<div class="sec-title">Zuhause</div>'+pick({ id:'hiit:x', name:'HIIT zuhause', sub:'Ohne Timer nachtragen · Stufe '+hiitStufe().st.stufe });
   html += '<div style="height:10px"></div>';
   [['PPL','Push · Pull · Legs'],['Aus dem Plan','Bisheriger Plan'],['Zusatz · Gym','Zusatz im Studio'],['Zusatz · Zuhause','Zusatz zuhause'],['Cardio','Cardio'],['Weitere','Sonstiges']].forEach(([g, titel]) => {
     const items = rest.filter(c => c.group === g);
@@ -3058,6 +3070,12 @@ $('#sheet').addEventListener('click', e => {
   if(t.dataset.cat){
     const [typ, id] = t.dataset.cat.split(':');
     if(typ === 'plan'){ closeSheet(); openWorkout(id, selDate, false); return; }
+    if(typ === 'hiit'){
+      const st = hiitStufe().st.stufe, cfg = HIIT_STUFEN[st-1];
+      openEntry({ id:uid(), profile:S.profile, date:selDate, kind:'hiit', cat:'HIIT zuhause', hiitStufe:st,
+        durText:hiitMinuten()+':00', note:'Stufe '+st+' · '+cfg.arbeit+'/'+cfg.pause+' · nachgetragen' }, true);
+      return;
+    }
     if(typ === 'c'){
       const c = S.cardio.find(x => x.id === id);
       openEntry({ id:uid(), profile:S.profile, date:selDate, kind:'cardio', cat:c.name, note:'' }, true);
@@ -3073,6 +3091,7 @@ $('#sheet').addEventListener('click', e => {
 
   switch(t.dataset.act){
     case 'close': if(wo) closeWorkoutSheet(); else closeSheet(); break;
+    case 'picktag': selDate = t.dataset.d; openPicker(); break;
     case 'hiitminus': hiitStufeSetzen(-1); break;
     case 'hiitplus': hiitStufeSetzen(1); break;
     case 'hiitgo': hiitStart(); break;
@@ -3315,6 +3334,11 @@ $('#sheet').addEventListener('click', e => {
 
 $('#sheet').addEventListener('change', e => {
   const el = e.target;
+
+  if(el.dataset.chg === 'picktag'){
+    if(el.value && el.value <= dkey(new Date())) selDate = el.value;
+    openPicker(); return;
+  }
 
   /* Training auf ein anderes Datum legen — auch nachträglich */
   if(el.dataset.chg === 'wodate' && wo){

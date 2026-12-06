@@ -22,6 +22,12 @@ jede Woche anstehen: eigene, Vorlagen, der bisherige Plan oder Zusatz-Trainings.
 Die Woche läuft von Montag bis Sonntag, der Erledigt-Stand setzt sich jeden Montag zurück.
 Neue Trainings landen auf Wunsch direkt in der Woche.
 
+## Nachtragen
+
+Heute → `Training eintragen oder nachtragen`: oben den Tag wählen (Heute, Gestern, Vorgestern
+oder `Datum …` für jeden früheren Tag), dann das Training. Auch HIIT lässt sich dort ohne Timer
+nachtragen. Nachträge zählen in der Woche und in der Auswertung mit.
+
 ## Trainingseingabe
 
 Für jede Übung schlägt die App Sätze, Wiederholungen und Gewicht vor (Doppelprogression):
