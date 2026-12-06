@@ -187,6 +187,14 @@ table.t td.r{text-align:right;white-space:nowrap}
 .sheet{background:var(--bg);width:100%;max-width:620px;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;
   padding:18px 16px calc(24px + env(safe-area-inset-bottom))}
 @media (min-width:640px){ .overlay{align-items:center} .sheet{border-radius:14px;max-height:88vh} }
+body.modal{overflow:hidden}
+.sheet{max-height:92dvh;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.overlay{overscroll-behavior:contain}
+@media (min-width:640px){ .sheet{max-height:88dvh} }
+.kacheln{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.kachel{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:var(--radius);padding:12px 10px;font-size:15px;text-align:left;min-height:48px}
+.kachel:active{background:var(--soft)}
+.kachel-neu{color:var(--accent);border-style:dashed}
 .sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}
 .sheet-head h3{margin:0;font-size:17px;font-weight:600}
 .sheet-head .s2{font-size:13px;color:var(--muted);margin-top:2px}
@@ -760,7 +768,7 @@ const KEY        = 'ff_v2';
 const KEY_WO     = 'ff_wo';       // laufendes, noch nicht gespeichertes Training
 const KEY_BAK    = 'ff_bak';      // automatische Tagessicherungen
 const KEY_RESCUE = 'ff_rescue';   // unlesbarer Stand, zur Rettung aufgehoben
-const VERSION = '2026-12-06 · 21';   // wird bei jeder Änderung hochgezählt
+const VERSION = '2026-12-06 · 22';   // wird bei jeder Änderung hochgezählt
 
 function defaults(){
   return {
@@ -930,8 +938,8 @@ function toast(msg){
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toast._t); toast._t = setTimeout(()=> t.classList.remove('show'), 2200);
 }
-function openSheet(html){ $('#sheet').innerHTML = html; $('#overlay').classList.add('open'); $('#sheet').scrollTop = 0; }
-function closeSheet(){ $('#overlay').classList.remove('open'); $('#sheet').innerHTML = ''; draft = null; wo = null; imp = null; }
+function openSheet(html){ $('#sheet').innerHTML = html; $('#overlay').classList.add('open'); document.body.classList.add('modal'); $('#sheet').scrollTop = 0; }
+function closeSheet(){ $('#overlay').classList.remove('open'); document.body.classList.remove('modal'); $('#sheet').innerHTML = ''; draft = null; wo = null; imp = null; }
 
 /* Schließen über das X: eingetippte Sätze nicht kommentarlos wegwerfen */
 function closeWorkoutSheet(){
@@ -2031,7 +2039,7 @@ function saveWorkout(){
 function allCats(){
   const out = [];
   PLAN.workouts.filter(w => (!w.modus || w.modus.indexOf(S.modus) >= 0) && w.for.includes(pers()))
-    .forEach(w => out.push({ id:'plan:'+w.id, name:w.name, sub:w.short || w.sub, group:'Aus dem Plan' }));
+    .forEach(w => out.push({ id:'plan:'+w.id, name:w.name, sub:w.short || w.sub, group:w.kind === 'strength' ? 'Aus dem Plan' : 'Sport' }));
   EXTRA.filter(w => w.for.includes(pers())).forEach(w => out.push({
     id:'plan:'+w.id, name:w.name,
     sub: exFor(w, pers()).length+' Übungen',
@@ -2045,7 +2053,7 @@ function allCats(){
   });
   S.cardio.forEach(c => out.push({ id:'c:'+c.id, name:c.name, kind:'cardio', group:'Cardio' }));
   out.push({ id:'plan:free', name:FREE.name, sub:FREE.sub, group:'Weitere' });
-  S.custom.forEach(c => out.push({ id:'x:'+c.id, name:c.name, kind:c.kind, group:'Weitere' }));
+  S.custom.forEach(c => out.push({ id:'x:'+c.id, name:c.name, kind:c.kind, group:'Sport' }));
   return out;
 }
 
@@ -2065,11 +2073,15 @@ function openPicker(){
   const woche = wIds.map(id => cats.find(c => c.id === id)).filter(Boolean);
   const rest = cats.filter(c => wIds.indexOf(c.id) < 0);
   if(woche.length) html += '<div class="sec-title">Meine Woche</div>'+woche.map(pick).join('');
+  /* Sport & Ausdauer: immer sichtbar, kompakt als Raster */
+  const kachel = c => '<button class="kachel" data-cat="'+esc(c.id)+'">'+esc(c.name)+'</button>';
+  const sport = rest.filter(c => c.group === 'Sport')
+    .concat([{ id:'hiit:x', name:'HIIT zuhause' }], rest.filter(c => c.group === 'Cardio'));
+  html += '<div class="sec-title">Sport &amp; Ausdauer</div><div class="kacheln">'+sport.map(kachel).join('')+'<button class="kachel kachel-neu" data-act="sportneu">+ Sportart</button></div>';
   const eigen = rest.filter(c => c.group === 'Importiert');
   if(eigen.length) html += '<div class="sec-title">Eigene Trainings</div>'+eigen.map(pick).join('');
-  html += '<div class="sec-title">Zuhause</div>'+pick({ id:'hiit:x', name:'HIIT zuhause', sub:'Ohne Timer nachtragen · Stufe '+hiitStufe().st.stufe });
-  html += '<div style="height:10px"></div>';
-  [['PPL','Push · Pull · Legs'],['Aus dem Plan','Bisheriger Plan'],['Zusatz · Gym','Zusatz im Studio'],['Zusatz · Zuhause','Zusatz zuhause'],['Cardio','Cardio'],['Weitere','Sonstiges']].forEach(([g, titel]) => {
+  html += '<div class="sec-title">Weiteres Krafttraining</div>';
+  [['PPL','Push · Pull · Legs'],['Aus dem Plan','Bisheriger Plan'],['Zusatz · Gym','Zusatz im Studio'],['Zusatz · Zuhause','Zusatz zuhause'],['Weitere','Freies Krafttraining']].forEach(([g, titel]) => {
     const items = rest.filter(c => c.group === g);
     if(!items.length) return;
     html += '<details class="det-plain"><summary>'+esc(titel)+'</summary><div style="padding-bottom:6px">'+items.map(pick).join('')+'</div></details>';
@@ -3092,6 +3104,7 @@ $('#sheet').addEventListener('click', e => {
   switch(t.dataset.act){
     case 'close': if(wo) closeWorkoutSheet(); else closeSheet(); break;
     case 'picktag': selDate = t.dataset.d; openPicker(); break;
+    case 'sportneu': openManage(); break;
     case 'hiitminus': hiitStufeSetzen(-1); break;
     case 'hiitplus': hiitStufeSetzen(1); break;
     case 'hiitgo': hiitStart(); break;
