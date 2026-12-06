@@ -86,6 +86,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 textarea{resize:vertical;min-height:60px}
 .field{margin-bottom:14px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.durwahl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .empty{color:var(--muted);font-size:14px;padding:18px 0;text-align:center}
 .hint{font-size:12.5px;color:var(--muted);margin-top:5px}
 
@@ -768,7 +769,7 @@ const KEY        = 'ff_v2';
 const KEY_WO     = 'ff_wo';       // laufendes, noch nicht gespeichertes Training
 const KEY_BAK    = 'ff_bak';      // automatische Tagessicherungen
 const KEY_RESCUE = 'ff_rescue';   // unlesbarer Stand, zur Rettung aufgehoben
-const VERSION = '2026-12-06 · 22';   // wird bei jeder Änderung hochgezählt
+const VERSION = '2026-12-06 · 23';   // wird bei jeder Änderung hochgezählt
 
 function defaults(){
   return {
@@ -2093,15 +2094,12 @@ function openEntry(d, isNew){
   draft = d;
   let body = '';
   if(d.kind === 'cardio'){
-    body = '<div class="grid2">'+
-      '<div class="field"><label for="f-dist">Distanz (km)</label>'+
+    body = '<div class="field"><label for="f-dh">Dauer</label>'+durWahl(d)+'</div>'+
+      '<div class="field"><label for="f-dist">Distanz (km, optional)</label>'+
         '<input id="f-dist" type="text" inputmode="decimal" value="'+esc(d.distance||'')+'" data-f="distance"></div>'+
-      '<div class="field"><label for="f-dur">Dauer</label>'+
-        '<input id="f-dur" type="text" inputmode="numeric" placeholder="32:15" value="'+esc(d.durText||(d.duration?fmtDur(d.duration):''))+'" data-f="durText"></div>'+
-      '</div><div class="field"><div class="hint" id="pace-hint"></div></div>';
+      '<div class="field"><div class="hint" id="pace-hint"></div></div>';
   }else{
-    body = '<div class="field"><label for="f-dur">Dauer</label>'+
-      '<input id="f-dur" type="text" inputmode="numeric" placeholder="1:30:00" value="'+esc(d.durText||(d.duration?fmtDur(d.duration):''))+'" data-f="durText"></div>';
+    body = '<div class="field"><label for="f-dh">Dauer</label>'+durWahl(d)+'</div>';
   }
   openSheet(sheetHead(d.cat)+
     '<div class="field"><label for="f-date">Datum</label>'+
@@ -2110,6 +2108,18 @@ function openEntry(d, isNew){
     '<button class="btn btn-primary btn-block" data-act="saveentry">Speichern</button>'+
     (isNew ? '' : '<button class="btn-danger btn-block" data-act="delentry" style="margin-top:10px">Eintrag löschen</button>'));
   if(d.kind === 'cardio') updatePace();
+}
+
+/** Dauer als Auswahl Stunden + Minuten */
+function durWahl(d){
+  const sec = d.durText != null && d.durText !== '' ? (parseDur(d.durText) || 0) : (d.duration || 0);
+  const h = Math.floor(sec/3600), m = Math.round(sec%3600/60);
+  const opt = (n, akt, txt) => '<option value="'+n+'"'+(n === akt ? ' selected' : '')+'>'+n+' '+txt+'</option>';
+  let hs = '', ms = '';
+  for(let i = 0; i <= 9; i++) hs += opt(i, h, 'Std.');
+  for(let i = 0; i <= 59; i++) ms += opt(i, m, 'Min.');
+  return '<div class="durwahl"><select id="f-dh" data-dur="h" aria-label="Stunden">'+hs+'</select>'+
+         '<select id="f-dm" data-dur="m" aria-label="Minuten">'+ms+'</select></div>';
 }
 
 function updatePace(){
@@ -2121,7 +2131,7 @@ function updatePace(){
 function saveEntry(){
   const d = draft; if(!d) return;
   if(d.kind === 'cardio') d.distance = num(d.distance);
-  d.duration = parseDur(d.durText);
+  d.duration = d.durText == null ? (d.duration == null ? null : d.duration) : parseDur(d.durText);
   if(d.durText && d.duration == null){ toast('Dauer bitte als 45:00 eingeben'); return; }
   delete d.durText;
   if(d.kind === 'strength' && d.blocks){
@@ -3388,6 +3398,11 @@ $('#sheet').addEventListener('input', e => {
     return;
   }
   if(el.dataset.wf && wo){ wo.drafts[wo.active][el.dataset.wf] = el.value; woSichern(); return; }
+  if(el.dataset.dur && draft){
+    const h = Number($('#f-dh').value), m = Number($('#f-dm').value);
+    draft.durText = (h || m) ? h+':'+pad(m)+':00' : '';
+    updatePace(); return;
+  }
   if(el.dataset.f && draft){
     draft[el.dataset.f] = el.value;
     if(el.dataset.f === 'distance' || el.dataset.f === 'durText') updatePace();
