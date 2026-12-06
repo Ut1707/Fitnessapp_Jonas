@@ -233,6 +233,12 @@ body.modal{overflow:hidden}
 .warmup li{margin:2px 0}
 
 .upd{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom));z-index:95;border:0;border-radius:var(--radius);background:var(--accent);color:#fff;padding:13px 16px;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:600px;margin:0 auto}
+.sp-mic{margin-bottom:12px}
+.sp-mic.aktiv{background:var(--danger);border-color:var(--danger);color:#fff}
+.sp-text{width:100%;font-size:16px;min-height:84px}
+.sp-item{display:flex;gap:12px;align-items:flex-start;padding:11px 12px;border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px}
+.sp-item input{margin-top:3px;width:20px;height:20px;flex:none}
+.sp-item .t1{display:block;font-weight:600}.sp-item .t2{display:block;font-size:13px;color:var(--muted);margin-top:2px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:99;background:var(--fg);color:var(--bg);
   padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .18s;max-width:90%;text-align:center}
 .toast.show{opacity:1}
@@ -770,7 +776,7 @@ const KEY        = 'ff_v2';
 const KEY_WO     = 'ff_wo';       // laufendes, noch nicht gespeichertes Training
 const KEY_BAK    = 'ff_bak';      // automatische Tagessicherungen
 const KEY_RESCUE = 'ff_rescue';   // unlesbarer Stand, zur Rettung aufgehoben
-const VERSION = '2026-12-06 · 24';   // wird bei jeder Änderung hochgezählt
+const VERSION = '2026-12-06 · 25';   // wird bei jeder Änderung hochgezählt
 
 function defaults(){
   return {
@@ -941,7 +947,7 @@ function toast(msg){
   clearTimeout(toast._t); toast._t = setTimeout(()=> t.classList.remove('show'), 2200);
 }
 function openSheet(html){ $('#sheet').innerHTML = html; $('#overlay').classList.add('open'); document.body.classList.add('modal'); $('#sheet').scrollTop = 0; }
-function closeSheet(){ $('#overlay').classList.remove('open'); document.body.classList.remove('modal'); $('#sheet').innerHTML = ''; draft = null; wo = null; imp = null; }
+function closeSheet(){ if(typeof spRec !== 'undefined' && spRec){ try{ spRec.stop(); }catch(e){} } $('#overlay').classList.remove('open'); document.body.classList.remove('modal'); $('#sheet').innerHTML = ''; draft = null; wo = null; imp = null; }
 
 /* Schließen über das X: eingetippte Sätze nicht kommentarlos wegwerfen */
 function closeWorkoutSheet(){
@@ -1028,6 +1034,7 @@ function entrySub(e){
   }
   if(e.kind === 'strength'){
     const ex = (e.blocks||[]).filter(b => (b.sets||[]).some(s => num(s.reps))).length;
+    if(!ex) return e.note || 'Ohne Sätze';
     const v = volume(e);
     const n = setCount(e);
     const bits = [ex+' Übung'+(ex===1?'':'en'), n+(n===1?' Satz':' Sätze')];
@@ -1530,6 +1537,308 @@ $('#hiit').addEventListener('click', e => {
   }
 });
 
+/* @@SPRACHE-BEGIN */
+/* Gesprochenen oder getippten Text in Trainingseinträge umwandeln.
+   Reine Funktion ohne App-Zugriff, damit sie sich mit Node testen lässt.
+   ctx = { heute:'YYYY-MM-DD', workouts:[{ id, name, cat, kind, dur, ex:[…] }], woche:[ids],
+           cardio:[Namen], sport:[Namen], uebungen:[{ n, unit, perLeg, perSide, time }], hiitMin } */
+function sprachParse(text, ctx){
+  const ZAHL = { null:0, ein:1, eine:1, einen:1, einem:1, einer:1, eins:1, zwei:2, drei:3, vier:4, 'fünf':5, sechs:6,
+    sieben:7, acht:8, neun:9, zehn:10, elf:11, 'zwölf':12, dreizehn:13, vierzehn:14, 'fünfzehn':15, sechzehn:16,
+    siebzehn:17, achtzehn:18, neunzehn:19, zwanzig:20, 'dreißig':30, dreissig:30, vierzig:40, 'fünfzig':50,
+    sechzig:60, siebzig:70, achtzig:80, neunzig:90, hundert:100 };
+  const norm = t => String(t || '').toLowerCase()
+    .replace(/(\d)\s*[x×]\s*(\d)/g, '$1 mal $2')
+    .replace(/&/g, ' und ').replace(/[„“"()]/g, ' ')
+    .replace(/eineinhalb|anderthalb/g, '1,5').replace(/dreiviertel stunde/g, '45 minuten')
+    .replace(/(eine )?halbe stunde/g, '30 minuten').replace(/viertelstunde/g, '15 minuten')
+    .split(/\s+/).map(w => {
+      const m = w.match(/^([a-zäöüß]+)([.,!?;:]?)$/);
+      return m && ZAHL[m[1]] != null ? ZAHL[m[1]] + m[2] : w;
+    }).join(' ');
+  const key = t => norm(t).replace(/(\d),(\d)/g, '$1#$2').replace(/[^a-zäöüß0-9# ]/g, ' ').replace(/#/g, ',').replace(/\s+/g, ' ').trim();
+  const zahl = s => Number(String(s).replace(',', '.'));
+
+  /* Datum */
+  const addD = (k, n) => { const d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0,10); };
+  const TAGE = ['sonntag','montag','dienstag','mittwoch','donnerstag','freitag','samstag'];
+  function datumIn(s){
+    if(/vorgestern/.test(s)) return addD(ctx.heute, -2);
+    if(/gestern/.test(s)) return addD(ctx.heute, -1);
+    if(/\bheute\b/.test(s)) return ctx.heute;
+    for(let i = 0; i < 7; i++){
+      if(new RegExp('\\b(am |letzten )?' + TAGE[i] + '\\b').test(s)){
+        const heuteT = new Date(ctx.heute + 'T12:00:00').getDay();
+        return addD(ctx.heute, -((heuteT - i + 7) % 7));
+      }
+    }
+    return null;
+  }
+  function dauerIn(s){
+    let sec = 0, ok = false;
+    const h = s.match(/(\d+(?:[.,]\d+)?)\s*(?:stunden?|std\.?)\b/);
+    if(h){ sec += Math.round(zahl(h[1]) * 3600); ok = true; }
+    const m = s.match(/(\d+)\s*(?:minuten|minute|min\.?)\b/);
+    if(m){ sec += Number(m[1]) * 60; ok = true; }
+    /* „1 Stunde 30“ */
+    if(h && !m){ const r = s.slice(s.indexOf(h[0]) + h[0].length).match(/^\s*(?:und\s*)?(\d{1,2})\b(?!\s*(?:km|kilo|kg|mal|sätze|satz|wied))/); if(r) sec += Number(r[1]) * 60; }
+    return ok ? sec : null;
+  }
+  function distanzIn(s){
+    const k = s.match(/(\d+(?:[.,]\d+)?)\s*(?:km|kilometer)\b/); if(k) return zahl(k[1]);
+    const m = s.match(/(\d+)\s*(?:meter|m)\b/); if(m) return Number(m[1]) / 1000;
+    return null;
+  }
+
+  /* Bekannte Aktivitäten */
+  const SPORT = [
+    [/beach/, 'Beachvolleyball', 'sport'],
+    [/volleyball|volley/, 'Volleyball', 'sport'],
+    [/\bhiit\b|intervall|zirkeltraining|hit training|hiit training|hit workout/, 'HIIT zuhause', 'hiit'],
+    [/schwimm|geschwommen|bahnen/, 'Schwimmen', 'cardio'],
+    [/fahrrad|\brad\b|rad ?fahren|radfahr|geradelt|radeln|radtour|rennrad|mountainbike|spinning|ergometer/, 'Radfahren', 'cardio'],
+    [/rudergerät|rudermaschine|ruderergometer/, 'Rudern', 'cardio'],
+    [/joggen|gejoggt|jogging|laufen gewesen|laufen|gelaufen|lauf\b|laufband|rennen gewesen/, 'Laufen', 'cardio'],
+    [/walken|gewalkt|walking|spazier|wandern|gewandert/, 'Walken', 'cardio'],
+    [/yoga/, 'Yoga', 'sport'], [/pilates/, 'Pilates', 'sport'], [/dehnen|stretching|mobility/, 'Dehnen', 'sport'],
+    [/tennis/, 'Tennis', 'sport'], [/padel/, 'Padel', 'sport'], [/fußball|fussball|gekickt/, 'Fußball', 'sport'],
+    [/bouldern|klettern|geklettert/, 'Klettern', 'sport'], [/basketball/, 'Basketball', 'sport']
+  ];
+  const workouts = (ctx.workouts || []).map(w => ({ w:w, k:key(w.name) })).filter(x => x.k.length >= 3);
+  const ALIAS = [[/beintag|leg ?day|\blegs\b|beine/, /bein/], [/brusttag|push ?tag|\bpush\b/, /push/], [/rückentag|pull ?tag|\bpull\b/, /pull/]];
+  function workoutIn(s){
+    /* längster Name gewinnt; Einheiten aus „Meine Woche“ zuerst */
+    const woche = ctx.woche || [];
+    const treffer = workouts.filter(x => (' ' + s + ' ').indexOf(' ' + x.k + ' ') >= 0)
+      .sort((a,b) => (b.k.length - a.k.length) || (woche.indexOf(b.w.id) >= 0) - (woche.indexOf(a.w.id) >= 0));
+    if(treffer.length) return treffer[0].w;
+    for(const [wort, name] of ALIAS){
+      if(!wort.test(s)) continue;
+      const c = workouts.filter(x => name.test(x.k) && x.w.kind === 'strength')
+        .sort((a,b) => (woche.indexOf(b.w.id) >= 0) - (woche.indexOf(a.w.id) >= 0));
+      if(c.length) return c[0].w;
+    }
+    return null;
+  }
+
+  /* Übungen: voller Name oder erstes Wort (z. B. „Latzug“ → „Latzug breit“) */
+  const uebListe = (ctx.uebungen || []).map(u => ({ u:u, k:key(u.n), w:key(u.n).split(' ')[0] }));
+  const stamm = w => w.replace(/(en|n|e|s)$/, '');
+  function uebungenIn(s, vorzug){
+    const gef = [], s2 = ' ' + s + ' ';
+    const voll = uebListe.filter(x => x.k.length >= 4 && s2.indexOf(' ' + x.k + ' ') >= 0).sort((a,b) => b.k.length - a.k.length);
+    voll.forEach(x => { if(!gef.some(g => g.k.indexOf(x.k) >= 0 || x.k.indexOf(g.k) >= 0)) gef.push(x); });
+    if(gef.length) return gef.map(x => x.u);
+    const worte = s.split(' ').map(stamm).filter(w => w.length >= 5);
+    const kand = uebListe.filter(x => worte.indexOf(stamm(x.w)) >= 0);
+    if(!kand.length) return [];
+    const bevorzugt = kand.find(x => (vorzug || []).indexOf(x.u.n) >= 0);
+    return [(bevorzugt || kand[0]).u];
+  }
+  function saetzeIn(s){
+    let sets = null, reps = null, kg = null;
+    const mal = s.match(/(\d+)\s*mal\s*(\d+)/); if(mal){ sets = Number(mal[1]); reps = Number(mal[2]); }
+    const sa = s.match(/(\d+)\s*(?:sätze|satz|runden)/); if(sa) sets = Number(sa[1]);
+    const wd = s.match(/(\d+)\s*(?:wiederholungen|wiederholung|wdh|wh)\b/); if(wd) reps = Number(wd[1]);
+    const g = s.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilo|kilogramm)\b/); if(g) kg = zahl(g[1]);
+    if(reps != null && sets == null) sets = 1;
+    return { sets:sets, reps:reps, kg:kg };
+  }
+
+  /* Text in Abschnitte teilen */
+  const ganz = norm(text);
+  const globalDatum = datumIn(ganz) || ctx.heute;
+  const teile = ganz.split(/[.;!?\n]+|,\s|\bund dann\b|\bdanach\b|\bdann\b|\baußerdem\b|\bplus\b|\bund\b/)
+    .map(t => t.trim()).filter(Boolean);
+
+  const items = [], rest = [];
+  let kraft = null;   // aktuelles Krafttraining, an das Übungen angehängt werden
+  teile.forEach(t => {
+    const s = key(t);
+    const datum = datumIn(s) || globalDatum;
+    const dauer = dauerIn(s), dist = distanzIn(s);
+    let erkannt = false;
+
+    const w = workoutIn(s);
+    const sp = SPORT.find(x => x[0].test(s) && !(x[2] === 'cardio' && /gut gelaufen|schlecht gelaufen|super gelaufen/.test(s)));
+    if(w && w.kind === 'strength'){
+      kraft = { typ:'kraft', date:datum, planId:w.id, cat:w.cat || w.name, blocks:[], duration:dauer, quelle:t, vorzug:(w.ex || []).map(e => e.n) };
+      items.push(kraft); erkannt = true;
+    }else if(w){
+      items.push({ typ:'sport', date:datum, planId:w.id, cat:w.name, kind:w.kind, duration:dauer != null ? dauer : (w.dur ? w.dur*60 : null), quelle:t });
+      kraft = null; erkannt = true;
+    }else if(sp){
+      const name = sp[1];
+      if(sp[2] === 'hiit') items.push({ typ:'hiit', date:datum, cat:'HIIT zuhause', duration:dauer != null ? dauer : (ctx.hiitMin || 27)*60, quelle:t });
+      else if(sp[2] === 'cardio'){
+        const c = (ctx.cardio || []).find(n => n.toLowerCase() === name.toLowerCase()) || name;
+        items.push({ typ:'cardio', date:datum, cat:c, duration:dauer, distance:dist, quelle:t });
+      }else{
+        /* Volleyball u. ä.: zuerst passende feste Einheit der Person, sonst eigene Sportart */
+        const plan = workouts.find(x => x.w.kind !== 'strength' && x.k.indexOf(key(name)) >= 0);
+        const eigen = (ctx.sport || []).find(n => key(n).indexOf(key(name)) >= 0);
+        if(plan) items.push({ typ:'sport', date:datum, planId:plan.w.id, cat:plan.w.name, kind:plan.w.kind,
+                              duration:dauer != null ? dauer : (plan.w.dur ? plan.w.dur*60 : null), quelle:t });
+        else items.push({ typ:'sport', date:datum, cat:eigen || name, kind:'simple', duration:dauer, quelle:t });
+      }
+      kraft = null; erkannt = true;
+    }
+
+    /* Übungen mit Sätzen */
+    const ue = uebungenIn(s, kraft ? kraft.vorzug : null);
+    if(ue.length && !(sp && sp[2] === 'cardio' && !/\d+\s*(?:mal|sätze|satz|kg|kilo)/.test(s))){
+      const z = saetzeIn(s);
+      if(!kraft || kraft.date !== datum){
+        kraft = { typ:'kraft', date:datum, planId:'free', cat:'Krafttraining', blocks:[], duration:null, quelle:t, vorzug:[] };
+        items.push(kraft);
+      }
+      ue.forEach(u => {
+        const sets = [];
+        for(let i = 0; i < (z.sets || 0); i++) sets.push({ reps:z.reps != null ? String(z.reps) : '', weight:z.kg != null ? String(z.kg).replace('.', ',') : '' });
+        kraft.blocks.push({ exercise:u.n, unit:u.unit, perLeg:u.perLeg, perSide:u.perSide, time:u.time, sets:sets });
+      });
+      erkannt = true;
+    }else if(!erkannt && (dauer != null || dist != null) && items.length){
+      /* „… und zwar zwei Stunden“: an den letzten Eintrag hängen */
+      const last = items[items.length - 1];
+      if(dauer != null && last.duration == null){ last.duration = dauer; erkannt = true; }
+      if(dist != null && last.typ === 'cardio' && last.distance == null){ last.distance = dist; erkannt = true; }
+    }else if(!erkannt && kraft && dauer != null && kraft.duration == null){ kraft.duration = dauer; erkannt = true; }
+
+    if(!erkannt){
+      const kern = s.replace(/\b(ich|wir|habe|hab|haben|heute|gestern|vorgestern|war|waren|bin|noch|auch|gemacht|trainiert|am|im|ein|eine|einen|so|ca|circa|etwa|ungefähr|morgens|abends|mittags|training|das|ist|gut|super|gelaufen|lief|mega|richtig|sehr|anstrengend|hart|locker)\b/g, '').trim();
+      if(kern) rest.push(t);
+    }
+  });
+  items.forEach(i => { delete i.vorzug; });
+  return { items:items, rest:rest };
+}
+/* @@SPRACHE-END */
+
+/* ---- Einsprechen: Sprache oder Text → Einträge ---- */
+let sp = null;      // { items, rest, aus:{} }
+let spRec = null;   // laufende Spracherkennung
+
+function sprachCtx(){
+  const p = pers();
+  const ws = allWorkouts().filter(w => w.for.includes(p) && (!w.imported || w.profile === S.profile));
+  const ueb = {}, liste = [];
+  const nimm = e => { if(e && e.n && !ueb[e.n]){ ueb[e.n] = true; liste.push({ n:e.n, unit:e.unit, perLeg:e.perLeg, perSide:e.perSide, time:e.time }); } };
+  ws.filter(w => w.kind === 'strength').forEach(w => exFor(w, p).forEach(nimm));
+  KATALOG.forEach(nimm);
+  return {
+    heute: dkey(new Date()),
+    workouts: ws.map(w => ({ id:w.id, name:w.name, kind:w.kind, dur:w.dur,
+      cat: w.name + (w.short ? ' · '+w.short : w.ort ? ' · '+w.ort : ''),
+      ex: w.kind === 'strength' ? exFor(w, p).map(e => ({ n:e.n })) : [] })),
+    woche: wocheIdsFor(S.profile), cardio: S.cardio.map(c => c.name), sport: S.custom.map(c => c.name),
+    uebungen: liste, hiitMin: hiitMinuten()
+  };
+}
+
+function openSprache(){
+  sp = { items:[], rest:[], aus:{} };
+  const kannSR = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  let h = sheetHead('Einsprechen', 'Sag kurz, was du gemacht hast');
+  if(kannSR) h += '<button class="btn btn-primary btn-block btn-lg sp-mic" id="sp-mic" data-act="spmic">🎙 Tippen und sprechen</button>';
+  h += '<textarea id="sp-text" class="sp-text" data-sp="text" rows="3" placeholder="z. B. „Gestern Push, Brustpresse 3 mal 10 mit 60 Kilo, danach 30 Minuten Rad“"></textarea>';
+  h += '<div class="hint" style="margin-top:6px">'+(kannSR ? 'Oder tippen bzw. das Mikrofon der Tastatur nutzen.' : 'Tipp: Auf der Tastatur das Mikrofon antippen und lossprechen.')+'</div>';
+  h += '<div id="sp-vorschau"></div>';
+  h += '<details class="det-plain"><summary>Was verstanden wird</summary><div class="small muted" style="line-height:1.55;padding-bottom:8px">'+
+    'Tag: heute, gestern, vorgestern, am Montag …<br>'+
+    'Trainings: Namen aus deiner Woche (Push, Oberkörper 2 …), Beintag<br>'+
+    'Übungen: „Bankdrücken 3 mal 8 mit 80 Kilo“, „Latzug 3 Sätze 12 Wiederholungen 50 kg“<br>'+
+    'Sport: Volleyball, Beachvolleyball, HIIT, Yoga, Tennis …<br>'+
+    'Ausdauer: „5 km gelaufen in 28 Minuten“, „eine Stunde Rad“, „1500 Meter geschwommen“</div></details>';
+  openSheet(h);
+  spAktualisieren();
+}
+
+function spZeile(it, i){
+  const bits = [relDatum(it.date)];
+  if(it.duration){ const h = Math.floor(it.duration/3600), m = Math.round(it.duration%3600/60);
+    bits.push((h ? h+' Std.' : '') + (h && m ? ' ' : '') + (m || !h ? m+' Min.' : '')); }
+  if(it.distance) bits.push(fmtNum(it.distance, 1)+' km');
+  if(it.typ === 'kraft'){
+    const n = it.blocks.reduce((a,b) => a + b.sets.length, 0);
+    bits.push(it.blocks.length ? it.blocks.map(b => b.exercise + (b.sets.length ? ' '+b.sets.length+'×'+(b.sets[0].reps||'?')+(b.sets[0].weight ? ' · '+b.sets[0].weight+' kg' : '') : '')).join(', ') : 'ohne Sätze');
+    if(!n && it.blocks.length) bits.push('Sätze später ergänzen');
+  }
+  const an = !sp.aus[i];
+  return '<label class="sp-item"><input type="checkbox" data-sp="an" data-i="'+i+'"'+(an ? ' checked' : '')+'>'+
+    '<span><span class="t1">'+esc(it.cat)+'</span><span class="t2">'+esc(bits.join(' · '))+'</span></span></label>';
+}
+
+function spAktualisieren(){
+  const el = $('#sp-text'); if(!el || !sp) return;
+  const r = sprachParse(el.value, sprachCtx());
+  sp.items = r.items; sp.rest = r.rest;
+  const n = sp.items.filter((x,i) => !sp.aus[i]).length;
+  let h = '';
+  if(sp.items.length) h += '<div class="sec-title">Erkannt</div>' + sp.items.map(spZeile).join('');
+  else if(el.value.trim()) h += '<div class="empty">Noch nichts erkannt. Nenne eine Sportart oder ein Training.</div>';
+  if(sp.rest.length) h += '<div class="small muted" style="margin-top:8px">Nicht verstanden: „'+esc(sp.rest.join('“, „'))+'“</div>';
+  h += '<button class="btn btn-primary btn-block" data-act="spsave" style="margin-top:14px"'+(n ? '' : ' disabled')+'>'+
+    (n ? (n === 1 ? 'Eintrag speichern' : n+' Einträge speichern') : 'Speichern')+'</button>';
+  $('#sp-vorschau').innerHTML = h;
+}
+
+function spMic(){
+  if(spRec){ try{ spRec.stop(); }catch(e){} return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if(!SR) return;
+  const el = $('#sp-text');
+  const basis = el.value.trim() ? el.value.trim() + ' ' : '';
+  try{
+    spRec = new SR();
+    spRec.lang = 'de-DE'; spRec.continuous = true; spRec.interimResults = true;
+    spRec.onresult = e => {
+      let t = '';
+      for(let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+      if($('#sp-text')){ $('#sp-text').value = basis + t.trim(); spAktualisieren(); }
+    };
+    spRec.onerror = e => {
+      if(e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Mikrofon nicht erlaubt – nutze das Mikrofon der Tastatur');
+      else if(e.error !== 'no-speech' && e.error !== 'aborted') toast('Spracheingabe gerade nicht möglich');
+    };
+    spRec.onend = () => { spRec = null; spMicKnopf(); };
+    spRec.start();
+  }catch(e){ spRec = null; toast('Spracheingabe gerade nicht möglich'); }
+  spMicKnopf();
+}
+function spMicKnopf(){
+  const b = $('#sp-mic'); if(!b) return;
+  b.classList.toggle('aktiv', !!spRec);
+  b.textContent = spRec ? '● Aufnahme läuft · tippen zum Beenden' : '🎙 Tippen und sprechen';
+}
+
+function spSpeichern(){
+  if(spRec){ try{ spRec.stop(); }catch(e){} }
+  let n = 0;
+  sp.items.forEach((it, i) => {
+    if(sp.aus[i]) return;
+    const e = { id:uid(), profile:S.profile, date:it.date, cat:it.cat, note:'' };
+    if(it.typ === 'kraft'){
+      Object.assign(e, { kind:'strength', planId:it.planId,
+        blocks:it.blocks.map(b => Object.assign({}, b, { sets:b.sets.filter(s => String(s.reps).trim() !== '') })) });
+      if(!e.blocks.some(b => b.sets.length)) e.note = it.blocks.length ? 'Übungen: '+it.blocks.map(b => b.exercise).join(', ') : '';
+      e.blocks = e.blocks.filter(b => b.sets.length);
+    }else if(it.typ === 'cardio'){
+      Object.assign(e, { kind:'cardio', duration:it.duration, distance:it.distance });
+    }else if(it.typ === 'hiit'){
+      const st = hiitStufe().st.stufe, cfg = HIIT_STUFEN[st-1];
+      Object.assign(e, { kind:'hiit', hiitStufe:st, duration:it.duration, note:'Stufe '+st+' · '+cfg.arbeit+'/'+cfg.pause });
+    }else{
+      Object.assign(e, { kind:it.kind || 'simple', duration:it.duration });
+      if(it.planId) e.planId = it.planId;
+    }
+    S.entries.push(e); n++;
+  });
+  if(!n) return;
+  if(!save()) return;
+  closeSheet(); render();
+  toast(n === 1 ? 'Gespeichert' : n+' Einträge gespeichert');
+}
+
 function renderHeute(){
   const heute = dkey(new Date());
   let h = speicherKarte() + offenesTrainingKarte() + wocheKarte();
@@ -1543,7 +1852,8 @@ function renderHeute(){
   });
 
   h += hiitKarte();
-  h += '<button class="btn btn-block" data-act="new" style="margin-top:16px">Training eintragen oder nachtragen</button>';
+  h += '<button class="btn btn-block" data-act="new" style="margin-top:16px">Training eintragen oder nachtragen</button>'+
+    '<button class="btn btn-block" data-act="sprache" style="margin-top:8px">🎙 Einsprechen</button>';
 
   const letzte = myEntries().slice().sort((a,b) => a.date < b.date ? 1 : -1).slice(0, 3);
   if(letzte.length) h += '<h2>Zuletzt</h2>' + letzte.map(eintragZeile).join('');
@@ -3061,6 +3371,7 @@ $('#main').addEventListener('click', e => {
     case 'neutraining': openNeuesTraining(); break;
     case 'wochewahl': openWocheWahl(); break;
     case 'hiit': openHiit(); break;
+    case 'sprache': openSprache(); break;
     case 'wdel': {
       setWocheFor(S.profile, wocheIdsFor(S.profile).filter(x => x !== t.dataset.id));
       save(); render(); break;
@@ -3116,6 +3427,8 @@ $('#sheet').addEventListener('click', e => {
     case 'close': if(wo) closeWorkoutSheet(); else closeSheet(); break;
     case 'picktag': selDate = t.dataset.d; openPicker(); break;
     case 'sportneu': openManage(); break;
+    case 'spmic': spMic(); break;
+    case 'spsave': spSpeichern(); break;
     case 'hiitminus': hiitStufeSetzen(-1); break;
     case 'hiitplus': hiitStufeSetzen(1); break;
     case 'hiitgo': hiitStart(); break;
@@ -3358,6 +3671,7 @@ $('#sheet').addEventListener('click', e => {
 
 $('#sheet').addEventListener('change', e => {
   const el = e.target;
+  if(el.dataset.sp === 'an' && sp){ sp.aus[el.dataset.i] = !el.checked; spAktualisieren(); return; }
 
   if(el.dataset.chg === 'picktag'){
     if(el.value && el.value <= dkey(new Date())) selDate = el.value;
@@ -3392,6 +3706,7 @@ $('#sheet').addEventListener('change', e => {
 
 $('#sheet').addEventListener('input', e => {
   const el = e.target;
+  if(el.dataset.sp === 'text' && sp){ spAktualisieren(); return; }
   if(el.dataset.kat === 'q' && kat){ kat.q = el.value; $('#kat-list').innerHTML = katListe(); return; }
   if(el.dataset.sf && wo){
     wo.drafts[wo.active].blocks[Number(el.dataset.b)].sets[Number(el.dataset.s)][el.dataset.sf] = el.value;

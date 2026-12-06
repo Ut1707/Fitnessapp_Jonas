@@ -28,6 +28,14 @@ Heute → `Training eintragen oder nachtragen`: oben den Tag wählen (Heute, Ges
 oder `Datum …` für jeden früheren Tag), dann das Training. Auch HIIT lässt sich dort ohne Timer
 nachtragen. Nachträge zählen in der Woche und in der Auswertung mit.
 
+## Einsprechen
+
+Heute → `🎙 Einsprechen`: kurz sagen oder tippen, was man gemacht hat, z. B. „Gestern Push,
+Brustpresse 3 mal 10 mit 60 Kilo, danach 30 Minuten Rad“. Die App zeigt die erkannten Einträge
+zum Abhaken und speichert sie. Die Auswertung läuft komplett auf dem Gerät (`sprachParse`, ohne KI,
+ohne Internet); Spracherkennung über den Browser, sonst das Mikrofon der Tastatur.
+Tests: `node --test tests/*.test.mjs`
+
 ## Trainingseingabe
 
 Für jede Übung schlägt die App Sätze, Wiederholungen und Gewicht vor (Doppelprogression):
@@ -83,7 +91,7 @@ eine Überschrift pro Training, darunter eine Übung pro Zeile:
     - Seitheben 3 Sätze à 15 Wdh
     - Plank 3x45 Sek
 
-Beispiel: `beispiel-trainings.txt`. Tests für den Parser: `node --test 'tests/*.test.mjs'`
+Beispiel: `beispiel-trainings.txt`. Tests: `node --test tests/*.test.mjs`
 
 ## Datensicherheit
 
